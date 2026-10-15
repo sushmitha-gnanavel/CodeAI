@@ -1,7 +1,7 @@
 import urllib.request
 import uuid
 
-url = "http://127.0.0.1:8001/api/v1/generate"
+url = "http://127.0.0.1:8002/api/v1/generate"
 zip_file = "malicious_existing_project.zip"
 
 boundary = "----CodeAITest" + uuid.uuid4().hex

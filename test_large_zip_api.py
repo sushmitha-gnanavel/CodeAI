@@ -2,7 +2,7 @@ import urllib.request
 import urllib.error
 import uuid
 
-url = "http://127.0.0.1:8001/api/v1/generate"
+url = "http://127.0.0.1:8002/api/v1/generate"
 zip_file = "large_source_project.zip"
 
 boundary = "----CodeAITest" + uuid.uuid4().hex

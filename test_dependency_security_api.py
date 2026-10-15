@@ -1,7 +1,7 @@
 import urllib.request
 import urllib.parse
 
-url = "http://127.0.0.1:8001/api/v1/generate"
+url = "http://127.0.0.1:8002/api/v1/generate"
 
 data = urllib.parse.urlencode({
     "prompt": "Create a Python requirements.txt file containing completely-made-up-package==1.0.0",

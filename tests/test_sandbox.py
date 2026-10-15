@@ -11,7 +11,7 @@ def test_default_sandbox_policy():
     assert policy.cpu_limit_seconds == 5
 
     assert policy.allow_network is False
-    assert policy.allow_filesystem_write is True
+    assert policy.allow_filesystem_write is False
 
     assert policy.max_output_bytes == 100_000
     assert policy.max_processes == 10
