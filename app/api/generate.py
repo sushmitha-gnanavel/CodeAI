@@ -1,3 +1,9 @@
+#import for the sandbox executor
+import json
+import tempfile
+from pathlib import Path
+from app.sandbox.docker_executor import DockerSandboxExecutor
+
 from typing import Optional
 from uuid import uuid4
 from fastapi import (APIRouter,File,Form,HTTPException,UploadFile,)
@@ -39,6 +45,7 @@ async def generate_code(
     code: Optional[str] = Form(None),
     language: Optional[str] = Form(None),
     file: UploadFile | None = File(None),
+    execute: bool = Form(False),
 ):
     request_id = str(uuid4())
     # -----------------------------------
@@ -341,7 +348,6 @@ async def generate_code(
     policy_result = PolicyChecker.check(
         payload
     )
-
     if not policy_result["allowed"]:
         raise HTTPException(
             status_code=400,
@@ -349,22 +355,18 @@ async def generate_code(
                 "reason": "Coding policy validation failed",
                 "policy": policy_result,
             },
-        )
-
+     )
     # -----------------------------------
     # GROUNDING CONTEXT
     # -----------------------------------
-
     grounding_context = (
         GroundingService.build_context(
             payload
         )
     )
-
     # -----------------------------------
     # BUILD MODEL PROMPT
     # -----------------------------------
-
     model_prompt = PromptBuilder.build(
         payload["prompt"],
         {
@@ -378,25 +380,17 @@ async def generate_code(
             "project_context",
         ),
     )
-
     # -----------------------------------
     # AI MODEL GENERATION
     # -----------------------------------
-
     model_adapter = get_model_adapter()
-
     try:
-
-
         #trial-------
         coder_start = time.perf_counter()
-
-
         raw_model_output = await model_adapter.generate(
             prompt=model_prompt,
             context=grounding_context,
         )
-
         print(
     f"CODER MODEL TIME: "
     f"{time.perf_counter() - coder_start:.2f} seconds"
@@ -404,7 +398,6 @@ async def generate_code(
         print("\n========== RAW QWEN RESPONSE ==========")
         print(raw_model_output)
         print("========================================\n")
-
     except ModelGenerationError as exc:
         raise HTTPException(
             status_code=502,
@@ -413,11 +406,9 @@ async def generate_code(
                 "message": str(exc),
             },
         ) from exc
-
-        # -----------------------------------
+    # -----------------------------------
     # PARSE MODEL OUTPUT
     # -----------------------------------
-
     try:
         parsed_output = OutputParser().parse(
             raw_model_output
@@ -425,7 +416,6 @@ async def generate_code(
         print("\n========== PARSED OUTPUT ==========")
         print(parsed_output)
         print("===================================\n")
-
     except OutputParseError as exc:
         raise HTTPException(
             status_code=502,
@@ -434,17 +424,13 @@ async def generate_code(
                 "message": str(exc),
             },
         ) from exc
-
     # -----------------------------------
     # SAFE EXTERNAL RESPONSE
-    #
     # Extracted source code is NOT
     # returned to the client.
-    #
     # Only generated model output
     # is returned.
     # -----------------------------------
-
     try:
         safe_response_data = (
             ResponseSanitizer.sanitize_generated_output(
@@ -454,7 +440,6 @@ async def generate_code(
         print("\n========== SANITIZED OUTPUT ==========")
         print(safe_response_data)
         print("======================================\n")
-
     except ValueError as exc:
         raise HTTPException(
             status_code=502,
@@ -463,12 +448,9 @@ async def generate_code(
                 "message": str(exc),
             },
         ) from exc
-
-
     # -----------------------------------
     # CODE BLOCK EXTRACTION
     # -----------------------------------
-
     try:
         extracted_output = CodeBlockExtractor.extract(
             {
@@ -478,7 +460,6 @@ async def generate_code(
         print("\n========== EXTRACTED OUTPUT ==========")
         print(extracted_output)
         print("======================================\n")
-
     except CodeBlockExtractionError as exc:
         raise HTTPException(
             status_code=502,
@@ -487,18 +468,13 @@ async def generate_code(
                 "message": str(exc),
             },
         ) from exc
-
-
-
     #  GENERATED CODE SECURITY CHECK
-
     try:
         generated_security_result = (
            GeneratedCodeSecurity.scan(
             extracted_output["code_blocks"]
         )
     )
-
     except ValueError as exc:
        raise HTTPException(
           status_code=502,
@@ -507,8 +483,6 @@ async def generate_code(
             "message": str(exc),
         },
         ) from exc
-
-
     if not generated_security_result["allowed"]:
        raise HTTPException(
         status_code=422,
@@ -517,18 +491,15 @@ async def generate_code(
             "threats": generated_security_result["threats"],
         },
     )
-
     # -----------------------------------
     # STAGE 7 - DEPENDENCY SECURITY
     # -----------------------------------
-
     try:
         dependency_security_result = (
             DependencySecurity.scan(
                 extracted_output["code_blocks"]
             )
         )
-
     except ValueError as exc:
         raise HTTPException(
             status_code=502,
@@ -537,7 +508,6 @@ async def generate_code(
                 "message": str(exc),
             },
         ) from exc
-
     if not dependency_security_result["allowed"]:
         raise HTTPException(
             status_code=422,
@@ -546,19 +516,15 @@ async def generate_code(
                 "findings": dependency_security_result["findings"],
             },
         )
-
-
 # -----------------------------------
 # GENERATED CODE POLICY
 # -----------------------------------
-
     try:
       generated_policy_result = (
         GeneratedCodePolicy.check(
             extracted_output["code_blocks"]
         )
     )
-
     except ValueError as exc:
        raise HTTPException(
           status_code=502,
@@ -567,8 +533,6 @@ async def generate_code(
             "message": str(exc),
         },
     ) from exc
-
-
     if not generated_policy_result["allowed"]:
       raise HTTPException(
         status_code=422,
@@ -577,17 +541,14 @@ async def generate_code(
             "violations": generated_policy_result["violations"],
         },
     )
-
-        # -----------------------------------
+    # -----------------------------------
     # PROJECT ASSEMBLY
     # -----------------------------------
-
     try:
         project = ProjectAssembler.assemble(
             extracted_output["code_blocks"],
             project_name="generated_project",
         )
-
     except ProjectAssemblyError as exc:
         raise HTTPException(
             status_code=502,
@@ -596,10 +557,7 @@ async def generate_code(
                 "message": str(exc),
             },
         ) from exc
-
-
-
-    # -----------------------------------
+# -----------------------------------
 # EXISTING PROJECT MERGE
 # -----------------------------------
 
@@ -613,7 +571,6 @@ async def generate_code(
                 "modified_project",
                  ),
            )
-
           except ProjectModificationError as exc:
                raise HTTPException(
                   status_code=502,
@@ -623,14 +580,97 @@ async def generate_code(
             },
               ) from exc
     # -----------------------------------
+    # OPTIONAL DOCKER SANDBOX EXECUTION
+    # -----------------------------------
+    if execute:
+        execution_result = {
+            "success": False,
+            "exit_code": None,
+            "stdout": "",
+            "stderr": "",
+            "timed_out": False,
+        }
+        try:
+            with tempfile.TemporaryDirectory(
+                prefix="codeai-run-"
+            ) as temp_dir:
+                root = Path(temp_dir).resolve()
+                # Write validated project files into a temporary directory.
+                for entry in project["files"]:
+                    relative_path = entry["path"].replace("\\", "/")
+                    parts = relative_path.split("/")
+                    if (
+                        not relative_path
+                        or relative_path.startswith("/")
+                        or ".." in parts
+                        or (
+                            len(relative_path) >= 2
+                            and relative_path[1] == ":"
+                        )
+                    ):
+                        raise ValueError(
+                            "Unsafe project file path."
+                        )
+                    destination = root.joinpath(*parts).resolve()
+
+                    if root not in destination.parents:
+                        raise ValueError(
+                            "Project file path escapes the temporary directory."
+                        )
+                    destination.parent.mkdir(
+                        parents=True,
+                        exist_ok=True,
+                    )
+                    destination.write_text(
+                        entry["content"],
+                        encoding="utf-8",
+                    )
+                # The current executor requires main.py at the project root.
+                if not (root / "main.py").is_file():
+                    execution_result["stderr"] = (
+                        "Execution requires main.py at the project root."
+                    )
+                else:
+                    result = await DockerSandboxExecutor().execute(
+                        str(root)
+                    )
+                    execution_result = {
+                        "success": result.success,
+                        "exit_code": result.exit_code,
+                        "stdout": result.stdout,
+                        "stderr": result.stderr,
+                        "timed_out": result.timed_out,
+                    }
+        except Exception:
+            # Do not expose internal exception details to API users.
+            execution_result = {
+                "success": False,
+                "exit_code": None,
+                "stdout": "",
+                "stderr": "Sandbox execution could not be completed.",
+                "timed_out": False,
+            }
+        # Include the execution report in the downloaded ZIP.
+        result_path = "codeai_execution_result.json"
+        project["files"] = [
+            entry
+            for entry in project["files"]
+            if entry["path"] != result_path]
+        project["files"].append({
+            "path": result_path,
+            "language": "json",
+            "content": json.dumps(
+                execution_result,
+                indent=2,
+            ),
+        })
+    # -----------------------------------
     # PROJECT ZIP CREATION
     # -----------------------------------
-
     try:
         project_zip = ProjectZipBuilder.build(
             project
         )
-
     except ProjectAssemblyError as exc:
         raise HTTPException(
             status_code=502,
@@ -639,10 +679,9 @@ async def generate_code(
                 "message": str(exc),
             },
         ) from exc
-       # -----------------------------------
+    # -----------------------------------
     # ZIP DOWNLOAD RESPONSE
     # -----------------------------------
-
     return StreamingResponse(
         project_zip,
         media_type="application/zip",

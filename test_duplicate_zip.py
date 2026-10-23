@@ -1,22 +1,25 @@
+
 import zipfile
 
-zip_name = "duplicate_files_project.zip"
+import pytest
 
-with zipfile.ZipFile(zip_name, "w") as z:
-    z.writestr("main.py", 'print("first version")')
-    z.writestr("utils.py", 'print("helper")')
-    z.writestr("main.py", 'print("second version")')
 
-print("CREATED:", zip_name)
+def test_duplicate_zip_entries(tmp_path):
+    zip_path = tmp_path / "duplicate_files_project.zip"
 
-with zipfile.ZipFile(zip_name, "r") as z:
-    print("ZIP CONTENTS:")
+    with zipfile.ZipFile(zip_path, "w") as z:
+        z.writestr("main.py", 'print("first version")')
+        z.writestr("utils.py", 'print("helper")')
 
-    for name in z.namelist():
-        print(" -", name)
+        with pytest.warns(UserWarning, match="Duplicate name"):
+            z.writestr("main.py", 'print("second version")')
 
-    print("\nMAIN.PY ENTRIES:")
+    with zipfile.ZipFile(zip_path, "r") as z:
+        main_entries = [
+            info for info in z.infolist()
+            if info.filename == "main.py"
+        ]
 
-    for info in z.infolist():
-        if info.filename == "main.py":
-            print(" -", z.read(info).decode())
+        assert len(main_entries) == 2
+        assert z.read(main_entries[0]).decode() == 'print("first version")'
+        assert z.read(main_entries[1]).decode() == 'print("second version")'

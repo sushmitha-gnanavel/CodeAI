@@ -89,3 +89,52 @@ def test_output_limit_result():
     assert result.success is False
     assert result.timed_out is False
     assert "output limit" in result.stderr
+
+
+
+def test_docker_command_applies_security_limits(tmp_path: Path):
+    (tmp_path / "main.py").write_text(
+        'print("hello")',
+        encoding="utf-8",
+    )
+
+    executor = DockerSandboxExecutor(SandboxPolicy())
+
+    with (
+        patch(
+            "app.sandbox.docker_executor.shutil.which",
+            return_value="docker",
+        ),
+        patch(
+            "app.sandbox.docker_executor.subprocess.Popen",
+        ) as mock_popen,
+        patch(
+            "app.sandbox.docker_executor.subprocess.run",
+        ),
+    ):
+        mock_process = mock_popen.return_value
+        mock_process.stdout.read.side_effect = [b"hello\n", b""]
+        mock_process.stderr.read.side_effect = [b"", b""]
+        mock_process.poll.side_effect = [0, 0]
+        mock_process.returncode = 0
+
+        result = asyncio.run(executor.execute(str(tmp_path)))
+
+    command = mock_popen.call_args.args[0]
+
+    assert result.success is True
+    assert "--network" in command
+    assert command[command.index("--network") + 1] == "none"
+    assert "--memory" in command
+    assert "256m" in command
+    assert "--cpus" in command
+    assert "0.5" in command
+    assert "--pids-limit" in command
+    assert "10" in command
+    assert "--read-only" in command
+    assert "--cap-drop" in command
+    assert "ALL" in command
+    assert "--security-opt" in command
+    assert "no-new-privileges" in command
+    assert "--user" in command
+    assert "10001:10001" in command
