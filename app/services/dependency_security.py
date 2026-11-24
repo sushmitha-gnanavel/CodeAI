@@ -1,3 +1,4 @@
+
 from typing import Any
 
 from app.security.dependency_scanner import DependencyScanner
@@ -7,15 +8,7 @@ from app.security.vulnerability_scanner import VulnerabilityScanner
 
 class DependencySecurity:
     """
-    Coordinates Stage 7 dependency security checks.
-
-    Pipeline:
-
-    DependencyScanner
-        ↓
-    PackageVerifier
-        ↓
-    VulnerabilityScanner
+    Coordinates dependency extraction and security verification.
     """
 
     @classmethod
@@ -23,80 +16,57 @@ class DependencySecurity:
         cls,
         code_blocks: list[dict[str, Any]],
     ) -> dict[str, Any]:
-        """
-        Perform dependency security checks on generated code blocks.
-        """
 
         if not isinstance(code_blocks, list):
-            raise ValueError(
-                "Code blocks must be a list"
-            )
+            raise ValueError("Code blocks must be a list")
 
-        # ---------------------------------------------
-        # Step 1 - Extract dependencies
-        # ---------------------------------------------
+        dependency_result = DependencyScanner.scan(code_blocks)
 
-        dependency_result = DependencyScanner.scan(
-            code_blocks
-        )
-
-        dependencies = dependency_result[
-            "dependencies"
-        ]
-
+        dependencies = dependency_result["dependencies"]
         findings: list[dict[str, Any]] = []
 
-        # Invalid requirement syntax
-        findings.extend(
-            dependency_result["findings"]
-        )
+        findings.extend(dependency_result["findings"])
 
-        # Stop if dependency syntax itself is invalid.
         if findings:
             return {
                 "allowed": False,
+                "status": "blocked",
                 "dependencies": dependencies,
                 "findings": findings,
             }
 
-        # ---------------------------------------------
-        # Step 2 - Verify packages exist
-        # ---------------------------------------------
+        package_result = PackageVerifier.verify(dependencies)
 
-        package_result = PackageVerifier.verify(
-            dependencies
-        )
+        findings.extend(package_result["findings"])
 
-        findings.extend(
-            package_result["findings"]
-        )
+        if not package_result["allowed"]:
+            status = (
+                "incomplete"
+                if package_result.get("status") == "incomplete"
+                else "blocked"
+            )
 
-        # Stop if a package does not exist.
-        if findings:
             return {
                 "allowed": False,
+                "status": status,
                 "dependencies": dependencies,
                 "findings": findings,
             }
 
-        # ---------------------------------------------
-        # Step 3 - Check vulnerabilities
-        # ---------------------------------------------
+        vulnerability_result = VulnerabilityScanner.scan(dependencies)
 
-        vulnerability_result = VulnerabilityScanner.scan(
-            dependencies
-        )
+        findings.extend(vulnerability_result["findings"])
 
-        findings.extend(
-            vulnerability_result["findings"]
-        )
-
-        # ---------------------------------------------
-        # Final result
-        # ---------------------------------------------
+        if vulnerability_result.get("status") == "incomplete":
+            status = "incomplete"
+        elif findings:
+            status = "blocked"
+        else:
+            status = "verified"
 
         return {
-            "allowed": len(findings) == 0,
+            "allowed": status == "verified",
+            "status": status,
             "dependencies": dependencies,
             "findings": findings,
         }

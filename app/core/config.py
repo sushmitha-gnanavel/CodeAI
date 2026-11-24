@@ -6,6 +6,13 @@ class Settings(BaseSettings):
     APP_NAME: str = "CodeAI"
     API_VERSION: str = "v1"
 
+        # PostgreSQL database configuration
+    DB_HOST: str = "localhost"
+    DB_PORT: int = 5432
+    DB_NAME: str = "codeai_workflows"
+    DB_USER: str = "postgres"
+    DB_PASSWORD: str = ""
+
     # Input limits
     MAX_PROMPT_LENGTH: int = 50000
     MAX_CODE_LENGTH: int = 100000

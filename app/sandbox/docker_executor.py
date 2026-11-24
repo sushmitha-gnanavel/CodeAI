@@ -15,11 +15,19 @@ class DockerSandboxExecutor(SandboxExecutor):
     """Local-development Docker executor for Python projects."""
 
     async def execute(self, project_path: str) -> SandboxResult:
-        return await asyncio.to_thread(
-            self._execute_sync, project_path
-        )
+     """Execute the project's main.py file."""
+     return await asyncio.to_thread(
+        self._execute_sync, project_path, False
+    )
 
-    def _execute_sync(self, project_path: str) -> SandboxResult:
+
+    async def execute_tests(self, project_path: str) -> SandboxResult:
+     """Execute generated unittest files inside the Docker sandbox."""
+     return await asyncio.to_thread(
+        self._execute_sync, project_path, True
+    )
+
+    def _execute_sync(self, project_path: str, run_tests: bool = False,) -> SandboxResult:
         docker = shutil.which("docker")
 
         if not docker:
@@ -34,11 +42,27 @@ class DockerSandboxExecutor(SandboxExecutor):
                 False, None, "", "Project directory does not exist.", False
             )
 
-        if not (project / "main.py").is_file():
-            return SandboxResult(
-                False, None, "", "Project must contain main.py.", False
-            )
+        if run_tests:
+          test_dir = project / "tests"
 
+          if not test_dir.is_dir():
+            return SandboxResult(
+              False, None, "", "Project must contain a tests directory.", False
+        )
+
+          test_files = list(test_dir.glob("test_*.py"))
+
+          if not test_files:
+           return SandboxResult(
+              False, None, "", "No Python test files were found.", False
+        )
+
+        else:
+          if not (project / "main.py").is_file():
+            return SandboxResult(
+             False, None, "", "Project must contain main.py.", False
+        ) 
+          
         container_name = f"codeai-job-{uuid.uuid4().hex[:12]}"
         limit = self.policy.max_output_bytes
         timeout = self.policy.timeout_seconds
@@ -84,10 +108,29 @@ class DockerSandboxExecutor(SandboxExecutor):
                 "/tmp:rw,noexec,nosuid,size=16m",
             ])
 
-        command.extend([
-            "codeai-sandbox:local",
-            "python", "-u", "/workspace/main.py",
-        ])
+        command.append("codeai-sandbox:local")
+
+        if run_tests:
+              command.extend([
+        "python",
+        "-u",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "/workspace/tests",
+        "-t",
+        "/workspace",
+        "-p",
+        "test_*.py",
+        "-v",
+    ])
+        else:
+            command.extend([
+        "python",
+        "-u",
+        "/workspace/main.py",
+    ])
 
         stdout_data = bytearray()
         stderr_data = bytearray()

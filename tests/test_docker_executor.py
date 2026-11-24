@@ -138,3 +138,81 @@ def test_docker_command_applies_security_limits(tmp_path: Path):
     assert "no-new-privileges" in command
     assert "--user" in command
     assert "10001:10001" in command
+
+#testing Reject a missing tests directory
+def test_execute_tests_missing_directory(tmp_path: Path):
+    executor = DockerSandboxExecutor(SandboxPolicy())
+
+    result = asyncio.run(
+        executor.execute_tests(str(tmp_path))
+    )
+
+    assert result.success is False
+    assert "tests directory" in result.stderr
+#Test 2: Reject an empty tests directory
+def test_execute_tests_no_test_files(tmp_path: Path):
+    (tmp_path / "tests").mkdir()
+
+    executor = DockerSandboxExecutor(SandboxPolicy())
+
+    result = asyncio.run(
+        executor.execute_tests(str(tmp_path))
+    )
+
+    assert result.success is False
+    assert "No Python test files" in result.stderr
+#Test 3: Verify the Docker test command and security restrictions
+def test_execute_tests_uses_secure_docker_command(tmp_path: Path):
+    test_dir = tmp_path / "tests"
+    test_dir.mkdir()
+
+    (test_dir / "test_sample.py").write_text(
+        "import unittest\n"
+        "\n"
+        "class SampleTest(unittest.TestCase):\n"
+        "    def test_example(self):\n"
+        "        self.assertEqual(1, 1)\n",
+        encoding="utf-8",
+    )
+
+    executor = DockerSandboxExecutor(SandboxPolicy())
+
+    with (
+        patch(
+            "app.sandbox.docker_executor.shutil.which",
+            return_value="docker",
+        ),
+        patch(
+            "app.sandbox.docker_executor.subprocess.Popen",
+        ) as mock_popen,
+        patch(
+            "app.sandbox.docker_executor.subprocess.run",
+        ),
+    ):
+        mock_process = mock_popen.return_value
+        mock_process.stdout.read.side_effect = [b"OK\n", b""]
+        mock_process.stderr.read.side_effect = [b"", b""]
+        mock_process.poll.side_effect = [0, 0]
+        mock_process.returncode = 0
+
+        result = asyncio.run(
+            executor.execute_tests(str(tmp_path))
+        )
+
+    command = mock_popen.call_args.args[0]
+
+    assert result.success is True
+
+    assert "unittest" in command
+    assert "discover" in command
+    assert "/workspace/tests" in command
+    assert "test_*.py" in command
+
+    assert "--network" in command
+    assert command[command.index("--network") + 1] == "none"
+
+    assert "--read-only" in command
+    assert "--cap-drop" in command
+    assert "ALL" in command
+    assert "--user" in command
+    assert "10001:10001" in command

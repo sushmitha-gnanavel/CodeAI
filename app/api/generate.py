@@ -1,4 +1,4 @@
-#import for the sandbox executor
+﻿#import for the sandbox executor
 import json
 import tempfile
 from pathlib import Path
@@ -33,7 +33,14 @@ import time
 from app.services.existing_project_builder import (ExistingProjectBuilder, ExistingProjectBuilderError,)
 from app.services.project_modifier import (ProjectModifier, ProjectModificationError,)
 from app.services.project_context_builder import ProjectContextBuilder
-
+from app.services.user_story_scenarios import (
+    UserStoryScenarioGenerator,
+    UserStoryScenarioError,
+)
+from app.services.test_generator import (
+    TestGenerator,
+    TestGenerationError,
+)
 
 router = APIRouter(
     prefix="/api/v1",
@@ -46,6 +53,9 @@ async def generate_code(
     language: Optional[str] = Form(None),
     file: UploadFile | None = File(None),
     execute: bool = Form(False),
+    need_user_story: bool = Form(False),
+    run_tests: bool = Form(False),
+    user_story: Optional[str] = Form(None)
 ):
     request_id = str(uuid4())
     # -----------------------------------
@@ -56,6 +66,14 @@ async def generate_code(
             prompt=prompt,
             code=code,
             language=language,
+            need_user_story=need_user_story,
+            run_tests=run_tests,
+            user_story=user_story,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
         )
     except Exception as exc:
         raise HTTPException(
@@ -579,6 +597,200 @@ async def generate_code(
                 "message": str(exc),
             },
               ) from exc
+
+    # -----------------------------------
+    # OPTIONAL USER-STORY TEST SCENARIOS
+    # -----------------------------------
+    if request_data.need_user_story:
+        try:
+            scenario_report = (
+                await UserStoryScenarioGenerator.generate(
+                    adapter=model_adapter,
+                    user_story=request_data.user_story,
+                    project=project,
+                )
+            )
+
+            project["files"] = [
+                entry
+                for entry in project["files"]
+                if entry["path"] != "codeai_user_story_report.json"
+            ]
+
+            project["files"].append({
+                "path": "codeai_user_story_report.json",
+                "language": "json",
+                "content": json.dumps(
+                    scenario_report,
+                    indent=2,
+                ),
+            })
+
+        except UserStoryScenarioError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail={
+                    "reason": "User-story scenario generation failed",
+                    "message": str(exc),
+                },
+            ) from exc
+                # -----------------------------------
+        # GENERATE PYTHON TEST FILES
+        # -----------------------------------
+        try:
+            test_generation_report = await TestGenerator.generate(
+                adapter=model_adapter,
+                scenarios=scenario_report,
+                project=project,
+            )
+
+            # Add generated test files to the project.
+            project["files"].extend(
+                test_generation_report["files"]
+            )
+
+            # Add a summary report without duplicating test contents.
+            test_report = {
+                "report_type": "test_generation",
+                "execution_status": "not_executed",
+                "file_count": test_generation_report["file_count"],
+                "files": [
+                    entry["path"]
+                    for entry in test_generation_report["files"]
+                ],
+            }
+
+            project["files"].append({
+                "path": "codeai_test_generation_report.json",
+                "language": "json",
+                "content": json.dumps(
+                    test_report,
+                    indent=2,
+                ),
+            })
+
+        except TestGenerationError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail={
+                    "reason": "AI test generation failed",
+                    "message": str(exc),
+                },
+            ) from exc
+
+
+    # -----------------------------------
+    # OPTIONAL DOCKER TEST EXECUTION
+    # -----------------------------------
+    if request_data.run_tests:
+        test_execution_result = {
+            "report_type": "test_execution",
+            "execution_status": "not_executed",
+            "success": False,
+            "exit_code": None,
+            "stdout": "",
+            "stderr": "",
+            "timed_out": False,
+        }
+
+        try:
+            with tempfile.TemporaryDirectory(
+                prefix="codeai-test-"
+            ) as temp_dir:
+                root = Path(temp_dir).resolve()
+
+                # Write project files into the temporary directory.
+                for entry in project["files"]:
+                    relative_path = entry["path"].replace("\\", "/")
+                    parts = relative_path.split("/")
+
+                    if (
+                        not relative_path
+                        or relative_path.startswith("/")
+                        or ".." in parts
+                        or (
+                            len(relative_path) >= 2
+                            and relative_path[1] == ":"
+                        )
+                    ):
+                        raise ValueError("Unsafe project file path.")
+
+                    destination = root.joinpath(*parts).resolve()
+
+                    if root not in destination.parents:
+                        raise ValueError(
+                            "Project file path escapes temporary directory."
+                        )
+
+                    destination.parent.mkdir(
+                        parents=True,
+                        exist_ok=True,
+                    )
+
+                    destination.write_text(
+                        entry["content"],
+                        encoding="utf-8",
+                    )
+
+                # Required for unittest discovery with the project root.
+                tests_dir = root / "tests"
+                tests_dir.mkdir(parents=True, exist_ok=True)
+
+                init_file = tests_dir / "__init__.py"
+                if not init_file.exists():
+                    init_file.write_text("", encoding="utf-8")
+
+                # Execute tests inside the isolated Docker container.
+                result = await DockerSandboxExecutor().execute_tests(
+                    str(root)
+                )
+
+                test_execution_result = {
+                    "report_type": "test_execution",
+                    "execution_status": (
+                        "passed"
+                        if result.success
+                        else "timed_out"
+                        if result.timed_out
+                        else "failed"
+                    ),
+                    "success": result.success,
+                    "exit_code": result.exit_code,
+                    "stdout": result.stdout,
+                    "stderr": result.stderr,
+                    "timed_out": result.timed_out,
+                }
+
+        except Exception:
+            # Do not expose internal exception details.
+            test_execution_result = {
+                "report_type": "test_execution",
+                "execution_status": "failed",
+                "success": False,
+                "exit_code": None,
+                "stdout": "",
+                "stderr": "Test execution could not be completed.",
+                "timed_out": False,
+            }
+
+        # Add the test execution report to the generated ZIP.
+        report_path = "codeai_test_execution_report.json"
+
+        project["files"] = [
+            entry
+            for entry in project["files"]
+            if entry["path"] != report_path
+        ]
+
+        project["files"].append({
+            "path": report_path,
+            "language": "json",
+            "content": json.dumps(
+                test_execution_result,
+                indent=2,
+            ),
+        })
+
     # -----------------------------------
     # OPTIONAL DOCKER SANDBOX EXECUTION
     # -----------------------------------

@@ -70,7 +70,8 @@ class CodeSecurityScanner:
         (
             "hardcoded_secret",
             re.compile(
-                r"""(?ix)
+                r"""(?imx)
+                ^\s*
                 (
                     api[_-]?key
                     |
@@ -81,7 +82,7 @@ class CodeSecurityScanner:
                     access[_-]?token
                 )
                 \s*[:=]\s*
-                ["'][^"']{8,}["']
+                ["'][^"'\r\n]{8,}["']
                 """,
             ),
         ),

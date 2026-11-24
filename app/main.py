@@ -4,6 +4,7 @@ from fastapi import FastAPI
 
 from app.ai.dependencies import get_model_adapter
 from app.api.generate import router
+from app.api.workflows import router as workflows_router
 from app.core.config import settings
 
 
@@ -44,7 +45,7 @@ app = FastAPI(
 )
 
 app.include_router(router)
-
+app.include_router(workflows_router)
 
 @app.get("/")
 async def root():

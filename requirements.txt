@@ -17,3 +17,6 @@ typing_extensions==4.16.0
 uvicorn==0.52.4
 ollama==0.6.2
 Pillow==12.3.0
+SQLAlchemy>=2.0,<3.0
+psycopg[binary]>=3.2,<4.0
+alembic>=1.13,<2.0
