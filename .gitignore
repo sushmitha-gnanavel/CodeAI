@@ -23,3 +23,6 @@ uploads/
 .idea/
 .DS_Store
 Thumbs.db
+
+sandbox_output_test/
+sandbox_timeout_test/
